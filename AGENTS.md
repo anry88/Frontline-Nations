@@ -19,6 +19,13 @@ Repository-level guidance for coding agents and automated review tools.
 5. Preserve unrelated user changes and source documents.
 6. Prefer the smallest coherent change and verify it with the relevant build or test command.
 
+## Task Tracking
+
+- Use the `agent-tasklog-workflow` skill and Agent Tasklog for Frontline Nations projects and tasks, including requests that do not name a tracker.
+- The active project is **Frontline Nations**, code **FNL**, ID `206b9ebc-2d68-4d2c-a351-8bf7daaca075`.
+- Linear project `P-AND-5` was closed after migration on 2026-11-11. Resolve legacy `AND-*` references through the mapping in **FNL-2** and continue in the corresponding Tasklog task.
+- Access the Linear archive only when the user explicitly requests it or chooses Linear. Do not maintain a parallel active register in Linear or `tracking/tasks.json`.
+
 ## Source Of Truth
 
 Use this precedence when documents disagree:
@@ -142,6 +149,7 @@ Every bug fix should include a regression test when practical. Do not weaken or 
 
 - Never commit bot tokens, database credentials, server salts, session secrets, production URLs with embedded credentials, or personal data.
 - Use environment variables or ignored local configuration with committed example files.
+- Keep actual deployment configuration and operational runbooks locally under ignored `.private/deployment/`. Preserve these files for deployment, but never stage them or copy private infrastructure details into public documentation.
 - Apply rate limits to battle starts, callbacks, replay access, and other abuse-prone endpoints.
 - Log security-relevant events without logging Telegram auth payloads, secrets, or unnecessary personal data.
 - Protect admin endpoints separately from player authentication and record administrative actions.
