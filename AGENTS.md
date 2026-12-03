@@ -150,6 +150,7 @@ Every bug fix should include a regression test when practical. Do not weaken or 
 - Never commit bot tokens, database credentials, server salts, session secrets, production URLs with embedded credentials, or personal data.
 - Use environment variables or ignored local configuration with committed example files.
 - Keep actual deployment configuration and operational runbooks locally under ignored `.private/deployment/`. Preserve these files for deployment, but never stage them or copy private infrastructure details into public documentation.
+- Build and test release artifacts locally, then transfer the finished image to the production host. Do not compile the project or run its test suite on the production host.
 - Apply rate limits to battle starts, callbacks, replay access, and other abuse-prone endpoints.
 - Log security-relevant events without logging Telegram auth payloads, secrets, or unnecessary personal data.
 - Protect admin endpoints separately from player authentication and record administrative actions.
