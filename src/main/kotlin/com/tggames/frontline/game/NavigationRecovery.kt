@@ -1,5 +1,27 @@
 package com.tggames.frontline.game
 
+/** Bounded route names only: never retain raw Telegram callback payloads. */
+internal enum class CallbackRoute(val value: String) {
+    FIRST_MISSION("first_mission"),
+    BATTLE_SELECTION("battle_selection"),
+    POST_BATTLE("post_battle"),
+    RECOVERY_CONFIRMATION("recovery_confirmation"),
+    NAVIGATION("navigation"),
+    OTHER("other"),
+    ;
+
+    companion object {
+        fun from(data: String): CallbackRoute = when {
+            data.startsWith("first:") -> FIRST_MISSION
+            listOf("op:", "deploy:", "objective:", "fight:").any(data::startsWith) -> BATTLE_SELECTION
+            data.startsWith("result:") -> POST_BATTLE
+            data.startsWith("recovery:apply:") -> RECOVERY_CONFIRMATION
+            data.startsWith("nav:") -> NAVIGATION
+            else -> OTHER
+        }
+    }
+}
+
 internal enum class NavigationErrorCategory(val value: String) {
     UNKNOWN_COMMAND("unknown_command"),
     UNEXPECTED_TEXT("unexpected_text"),

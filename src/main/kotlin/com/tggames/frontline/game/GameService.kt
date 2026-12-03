@@ -119,21 +119,12 @@ class GameService(
 
         update.callbackQuery?.let { callback ->
             ensurePlayer(callback.from.id, callback.from.firstName, callback.from.languageCode)
-            journey.record(callback.from.id, JourneyEventType.USER_ACTION, JourneyEventDetails(surface = "callback"))
+            journey.record(
+                callback.from.id,
+                JourneyEventType.USER_ACTION,
+                JourneyEventDetails(surface = "callback", reason = CallbackRoute.from(callback.data.orEmpty()).value),
+            )
             metrics.callback(callback.data.orEmpty())
-            // Answer before game work: Telegram expires the query quickly, and a late answer
-            // must never roll back an already resolved battle. A stale query means the player
-            // tapped an outdated button, so refresh them instead of running the action.
-            try {
-                telegram.answerCallback(callback.id)
-            } catch (stale: TelegramStaleCallbackException) {
-                logger.warn("Stale Telegram callback; refreshing buttons without repeating the action")
-                val chatId = callback.message?.chat?.id ?: callback.from.id
-                recoverNavigation(callback.from.id, chatId, NavigationErrorCategory.STALE_CALLBACK)
-                return
-            } catch (delivery: TelegramDeliveryException) {
-                logger.warn("Telegram callback answer failed; continuing with the action")
-            }
             handleCallback(callback)
             return
         }
@@ -245,7 +236,34 @@ class GameService(
         }
     }
 
-    private fun handleCallback(callback: TelegramCallbackQuery) {
+    internal fun handleCallback(callback: TelegramCallbackQuery) {
+        // Query acknowledgement expires independently of the message's business context.
+        // Read-only recovery navigation can still validate ownership and show current state;
+        // an expired acknowledgement must never replay a purchase or battle confirmation.
+        try {
+            telegram.answerCallback(callback.id)
+        } catch (stale: TelegramStaleCallbackException) {
+            journey.record(
+                callback.from.id,
+                JourneyEventType.CALLBACK_ACK_EXPIRED,
+                JourneyEventDetails(surface = "telegram", reason = CallbackRoute.from(callback.data.orEmpty()).value),
+            )
+            if (callback.data != "nav:army" && !callback.data.orEmpty().startsWith("result:act:")) {
+                recoverNavigation(
+                    callback.from.id,
+                    callback.message?.chat?.id ?: callback.from.id,
+                    NavigationErrorCategory.STALE_CALLBACK,
+                    "query_expired",
+                )
+                return
+            }
+        } catch (delivery: TelegramDeliveryException) {
+            logger.warn("Telegram callback answer failed; continuing with the action")
+        }
+        dispatchCallback(callback)
+    }
+
+    private fun dispatchCallback(callback: TelegramCallbackQuery) {
         val chatId = callback.message?.chat?.id ?: callback.from.id
         val data = callback.data.orEmpty()
         val language = language(callback.from.id)
@@ -320,7 +338,7 @@ class GameService(
             data.startsWith("army:preset:") -> activatePreset(callback.from.id, chatId, data.substringAfterLast(':'))
             data.startsWith("recovery:apply:") -> applyArmyRecovery(callback.from.id, chatId, data.removePrefix("recovery:apply:"))
             data == "army:noop" -> Unit
-            else -> recoverNavigation(callback.from.id, chatId, NavigationErrorCategory.STALE_CALLBACK)
+            else -> recoverNavigation(callback.from.id, chatId, NavigationErrorCategory.STALE_CALLBACK, "unknown_callback")
         }
     }
 
@@ -1315,9 +1333,9 @@ class GameService(
     private fun showBattleResultDetails(telegramId: Long, chatId: Long, rawBattleId: String) {
         val language = language(telegramId)
         val battleId = runCatching { UUID.fromString(rawBattleId) }.getOrNull()
-            ?: return telegram.sendMessage(chatId, GameI18n.t(language, "stale"), actionKeyboard(telegramId, language))
+            ?: return staleSelection(telegramId, chatId)
         val row = postBattleAction(telegramId, battleId)
-            ?: return telegram.sendMessage(chatId, GameI18n.t(language, "stale"), actionKeyboard(telegramId, language))
+            ?: return staleSelection(telegramId, chatId)
         markBattleResultDetailsOpened(jdbc, telegramId, battleId)
         journey.record(
             telegramId,
@@ -1330,9 +1348,9 @@ class GameService(
     private fun handlePostBattleAction(telegramId: Long, firstName: String, chatId: Long, rawBattleId: String) {
         val language = language(telegramId)
         val battleId = runCatching { UUID.fromString(rawBattleId) }.getOrNull()
-            ?: return telegram.sendMessage(chatId, GameI18n.t(language, "stale"), actionKeyboard(telegramId, language))
+            ?: return staleSelection(telegramId, chatId)
         val row = postBattleAction(telegramId, battleId)
-            ?: return telegram.sendMessage(chatId, GameI18n.t(language, "stale"), actionKeyboard(telegramId, language))
+            ?: return staleSelection(telegramId, chatId)
         val army = inventory.army(telegramId)
         val current = BattleResultPresentationPolicy.recommendNextAction(
             unitCount = army.activeGroup.units.size,
@@ -1513,7 +1531,12 @@ class GameService(
     private fun staleSelection(telegramId: Long, chatId: Long) =
         recoverNavigation(telegramId, chatId, NavigationErrorCategory.STALE_CALLBACK)
 
-    private fun recoverNavigation(telegramId: Long, chatId: Long, category: NavigationErrorCategory) {
+    private fun recoverNavigation(
+        telegramId: Long,
+        chatId: Long,
+        category: NavigationErrorCategory,
+        source: String = "selection_changed",
+    ) {
         val current = player(telegramId)
         val language = GameLanguage.fromStored(current.language)
         val army = inventory.army(telegramId)
@@ -1534,10 +1557,11 @@ class GameService(
         val rows = recovery.actions.map { action ->
             listOf(InlineKeyboardButton(GameI18n.t(language, "navigation_action_${action.value}"), action.callback))
         }
+        val showRecoveryPlan = category == NavigationErrorCategory.STALE_CALLBACK && recovery.stage == NavigationStage.ARMY_RECOVERY
         telegram.sendMessage(
             chatId,
             GameI18n.t(language, "navigation_${category.value}", GameI18n.t(language, "navigation_stage_${recovery.stage.value}")),
-            InlineKeyboardMarkup(rows),
+            if (showRecoveryPlan) null else InlineKeyboardMarkup(rows),
         )
         journey.record(
             telegramId,
@@ -1546,8 +1570,10 @@ class GameService(
                 surface = category.value,
                 result = recovery.primary.value,
                 reason = recovery.stage.value,
+                referenceId = if (category == NavigationErrorCategory.STALE_CALLBACK) source else null,
             ),
         )
+        if (showRecoveryPlan) armyMenu(telegramId, chatId)
     }
 
     private fun weeklyUnitsReserved(telegramId: Long, chatId: Long, army: Army, language: GameLanguage, surface: String) {

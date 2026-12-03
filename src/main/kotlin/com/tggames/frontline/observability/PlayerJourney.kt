@@ -16,6 +16,7 @@ import java.util.UUID
 enum class JourneyEventType(val value: String) {
     SESSION_STARTED("session_started"),
     USER_ACTION("user_action"),
+    CALLBACK_ACK_EXPIRED("callback_ack_expired"),
     NAVIGATION_ERROR("navigation_error"),
     REGISTRATION_COMPLETED("registration_completed"),
     ONBOARDING_COUNTRY_VIEWED("onboarding_country_viewed"),
